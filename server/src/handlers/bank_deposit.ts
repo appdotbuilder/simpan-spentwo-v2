@@ -1,70 +1,188 @@
+import { db } from '../db';
+import { bankDepositsTable, schoolsTable, usersTable } from '../db/schema';
 import { type BankDeposit, type CreateBankDepositInput } from '../schema';
+import { eq, and, SQL } from 'drizzle-orm';
 
 export async function getBankDeposits(schoolId?: number, status?: string): Promise<BankDeposit[]> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is fetching bank deposits from the database.
-    // Should support filtering by school ID and deposit status.
-    return Promise.resolve([]);
+  try {
+    const conditions: SQL<unknown>[] = [];
+
+    if (schoolId !== undefined) {
+      conditions.push(eq(bankDepositsTable.school_id, schoolId));
+    }
+
+    if (status) {
+      conditions.push(eq(bankDepositsTable.status, status as any));
+    }
+
+    const baseQuery = db.select().from(bankDepositsTable);
+    
+    const results = conditions.length > 0
+      ? await baseQuery.where(conditions.length === 1 ? conditions[0] : and(...conditions)).execute()
+      : await baseQuery.execute();
+
+    // Convert numeric fields back to numbers
+    return results.map(deposit => ({
+      ...deposit,
+      total_amount: parseFloat(deposit.total_amount)
+    }));
+  } catch (error) {
+    console.error('Failed to get bank deposits:', error);
+    throw error;
+  }
 }
 
 export async function getBankDeposit(id: number): Promise<BankDeposit | null> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is fetching a specific bank deposit by ID from the database.
-    return Promise.resolve(null);
+  try {
+    const results = await db.select()
+      .from(bankDepositsTable)
+      .where(eq(bankDepositsTable.id, id))
+      .execute();
+
+    if (results.length === 0) {
+      return null;
+    }
+
+    const deposit = results[0];
+    return {
+      ...deposit,
+      total_amount: parseFloat(deposit.total_amount)
+    };
+  } catch (error) {
+    console.error('Failed to get bank deposit:', error);
+    throw error;
+  }
 }
 
 export async function createBankDeposit(input: CreateBankDepositInput): Promise<BankDeposit> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is creating a new bank deposit record and persisting it in the database.
-    return Promise.resolve({
-        id: 1,
+  try {
+    // Verify that the school exists
+    const schools = await db.select()
+      .from(schoolsTable)
+      .where(eq(schoolsTable.id, input.school_id))
+      .execute();
+
+    if (schools.length === 0) {
+      throw new Error(`School with id ${input.school_id} not found`);
+    }
+
+    const results = await db.insert(bankDepositsTable)
+      .values({
         school_id: input.school_id,
-        total_amount: input.total_amount,
+        total_amount: input.total_amount.toString(),
         deposit_date: input.deposit_date,
-        status: 'pending_sekolah',
-        verified_by_sekolah: null,
-        verified_by_bank: null,
-        notes: input.notes,
-        rejection_reason: null,
-        created_at: new Date(),
-        updated_at: new Date()
-    } as BankDeposit);
+        notes: input.notes
+      })
+      .returning()
+      .execute();
+
+    const deposit = results[0];
+    return {
+      ...deposit,
+      total_amount: parseFloat(deposit.total_amount)
+    };
+  } catch (error) {
+    console.error('Bank deposit creation failed:', error);
+    throw error;
+  }
 }
 
 export async function verifyBankDepositBySekolah(depositId: number, verifiedBy: number, action: 'approve' | 'reject', rejectionReason?: string): Promise<BankDeposit> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is verifying or rejecting a bank deposit by school admin.
-    // Should update status to pending_bank if approved or rejected if rejected.
-    return Promise.resolve({
-        id: depositId,
-        school_id: 1,
-        total_amount: 0,
-        deposit_date: new Date(),
-        status: action === 'approve' ? 'pending_bank' : 'rejected',
+  try {
+    // Verify that the deposit exists and is in the correct status
+    const deposits = await db.select()
+      .from(bankDepositsTable)
+      .where(eq(bankDepositsTable.id, depositId))
+      .execute();
+
+    if (deposits.length === 0) {
+      throw new Error(`Bank deposit with id ${depositId} not found`);
+    }
+
+    if (deposits[0].status !== 'pending_sekolah') {
+      throw new Error(`Bank deposit cannot be verified by school in status: ${deposits[0].status}`);
+    }
+
+    // Verify that the user exists
+    const users = await db.select()
+      .from(usersTable)
+      .where(eq(usersTable.id, verifiedBy))
+      .execute();
+
+    if (users.length === 0) {
+      throw new Error(`User with id ${verifiedBy} not found`);
+    }
+
+    const newStatus = action === 'approve' ? 'pending_bank' : 'rejected';
+    
+    const results = await db.update(bankDepositsTable)
+      .set({
+        status: newStatus,
         verified_by_sekolah: verifiedBy,
-        verified_by_bank: null,
-        notes: null,
-        rejection_reason: rejectionReason || null,
-        created_at: new Date(),
+        rejection_reason: action === 'reject' ? rejectionReason : null,
         updated_at: new Date()
-    } as BankDeposit);
+      })
+      .where(eq(bankDepositsTable.id, depositId))
+      .returning()
+      .execute();
+
+    const deposit = results[0];
+    return {
+      ...deposit,
+      total_amount: parseFloat(deposit.total_amount)
+    };
+  } catch (error) {
+    console.error('Bank deposit school verification failed:', error);
+    throw error;
+  }
 }
 
 export async function verifyBankDepositByBank(depositId: number, verifiedBy: number, action: 'approve' | 'reject', rejectionReason?: string): Promise<BankDeposit> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is verifying or rejecting a bank deposit by bank admin.
-    // Should update status to verified if approved or rejected if rejected.
-    return Promise.resolve({
-        id: depositId,
-        school_id: 1,
-        total_amount: 0,
-        deposit_date: new Date(),
-        status: action === 'approve' ? 'verified' : 'rejected',
-        verified_by_sekolah: 1,
+  try {
+    // Verify that the deposit exists and is in the correct status
+    const deposits = await db.select()
+      .from(bankDepositsTable)
+      .where(eq(bankDepositsTable.id, depositId))
+      .execute();
+
+    if (deposits.length === 0) {
+      throw new Error(`Bank deposit with id ${depositId} not found`);
+    }
+
+    if (deposits[0].status !== 'pending_bank') {
+      throw new Error(`Bank deposit cannot be verified by bank in status: ${deposits[0].status}`);
+    }
+
+    // Verify that the user exists
+    const users = await db.select()
+      .from(usersTable)
+      .where(eq(usersTable.id, verifiedBy))
+      .execute();
+
+    if (users.length === 0) {
+      throw new Error(`User with id ${verifiedBy} not found`);
+    }
+
+    const newStatus = action === 'approve' ? 'verified' : 'rejected';
+    
+    const results = await db.update(bankDepositsTable)
+      .set({
+        status: newStatus,
         verified_by_bank: verifiedBy,
-        notes: null,
-        rejection_reason: rejectionReason || null,
-        created_at: new Date(),
+        rejection_reason: action === 'reject' ? rejectionReason : null,
         updated_at: new Date()
-    } as BankDeposit);
+      })
+      .where(eq(bankDepositsTable.id, depositId))
+      .returning()
+      .execute();
+
+    const deposit = results[0];
+    return {
+      ...deposit,
+      total_amount: parseFloat(deposit.total_amount)
+    };
+  } catch (error) {
+    console.error('Bank deposit bank verification failed:', error);
+    throw error;
+  }
 }

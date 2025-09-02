@@ -1,51 +1,132 @@
+import { db } from '../db';
+import { teachersTable, schoolsTable } from '../db/schema';
 import { type Teacher, type CreateTeacherInput, type UpdateTeacherInput } from '../schema';
+import { eq } from 'drizzle-orm';
 
 export async function getTeachers(schoolId?: number): Promise<Teacher[]> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is fetching teachers from the database, optionally filtered by school.
-    return Promise.resolve([]);
+  try {
+    const baseQuery = db.select().from(teachersTable);
+    
+    const query = schoolId !== undefined 
+      ? baseQuery.where(eq(teachersTable.school_id, schoolId))
+      : baseQuery;
+    
+    const results = await query.execute();
+    
+    return results.map(teacher => ({
+      ...teacher,
+      // No numeric conversions needed - all fields are text, integer, or timestamp
+    }));
+  } catch (error) {
+    console.error('Failed to fetch teachers:', error);
+    throw error;
+  }
 }
 
 export async function getTeacher(id: number): Promise<Teacher | null> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is fetching a specific teacher by ID from the database.
-    return Promise.resolve(null);
+  try {
+    const results = await db.select()
+      .from(teachersTable)
+      .where(eq(teachersTable.id, id))
+      .execute();
+    
+    if (results.length === 0) {
+      return null;
+    }
+    
+    return results[0];
+  } catch (error) {
+    console.error('Failed to fetch teacher:', error);
+    throw error;
+  }
 }
 
 export async function createTeacher(input: CreateTeacherInput): Promise<Teacher> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is creating a new teacher and persisting it in the database.
-    return Promise.resolve({
-        id: 1,
+  try {
+    // Verify school exists
+    const school = await db.select()
+      .from(schoolsTable)
+      .where(eq(schoolsTable.id, input.school_id))
+      .execute();
+    
+    if (school.length === 0) {
+      throw new Error('School not found');
+    }
+    
+    // Insert teacher record
+    const result = await db.insert(teachersTable)
+      .values({
         school_id: input.school_id,
         name: input.name,
         nip: input.nip,
         phone: input.phone,
         email: input.email,
-        address: input.address,
-        created_at: new Date(),
-        updated_at: new Date()
-    } as Teacher);
+        address: input.address
+      })
+      .returning()
+      .execute();
+    
+    return result[0];
+  } catch (error) {
+    console.error('Teacher creation failed:', error);
+    throw error;
+  }
 }
 
 export async function updateTeacher(input: UpdateTeacherInput): Promise<Teacher> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is updating an existing teacher in the database.
-    return Promise.resolve({
-        id: input.id,
-        school_id: 1,
-        name: input.name || 'Teacher Name',
-        nip: input.nip || null,
-        phone: input.phone || null,
-        email: input.email || null,
-        address: input.address || null,
-        created_at: new Date(),
-        updated_at: new Date()
-    } as Teacher);
+  try {
+    // Build update values object excluding undefined fields
+    const updateValues: Partial<typeof teachersTable.$inferInsert> = {};
+    
+    if (input.name !== undefined) updateValues.name = input.name;
+    if (input.nip !== undefined) updateValues.nip = input.nip;
+    if (input.phone !== undefined) updateValues.phone = input.phone;
+    if (input.email !== undefined) updateValues.email = input.email;
+    if (input.address !== undefined) updateValues.address = input.address;
+    
+    // Only proceed if there are fields to update
+    if (Object.keys(updateValues).length === 0) {
+      // No fields to update, just return current record
+      const current = await getTeacher(input.id);
+      if (!current) {
+        throw new Error('Teacher not found');
+      }
+      return current;
+    }
+    
+    updateValues.updated_at = new Date();
+    
+    const result = await db.update(teachersTable)
+      .set(updateValues)
+      .where(eq(teachersTable.id, input.id))
+      .returning()
+      .execute();
+    
+    if (result.length === 0) {
+      throw new Error('Teacher not found');
+    }
+    
+    return result[0];
+  } catch (error) {
+    console.error('Teacher update failed:', error);
+    throw error;
+  }
 }
 
 export async function deleteTeacher(id: number): Promise<{ success: boolean }> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is deleting a teacher and updating related data from the database.
-    return Promise.resolve({ success: true });
+  try {
+    const result = await db.delete(teachersTable)
+      .where(eq(teachersTable.id, id))
+      .returning({ id: teachersTable.id })
+      .execute();
+    
+    if (result.length === 0) {
+      throw new Error('Teacher not found');
+    }
+    
+    return { success: true };
+  } catch (error) {
+    console.error('Teacher deletion failed:', error);
+    throw error;
+  }
 }
